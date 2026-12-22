@@ -42,6 +42,31 @@ const DOTTED_SUFFIXES = new Map<string, string>([
   ['sr.', 'Sr.'],
 ]);
 
+const normalizeBlotterStatus = (status: string | null | undefined) =>
+  (status ?? '').trim().toLowerCase().replace(/\s+/g, '_');
+
+const isActiveBlotterStatus = (status: string | null | undefined) => {
+  const s = normalizeBlotterStatus(status);
+  return (
+    s === 'pending' ||
+    s === 'open' ||
+    s === 'mediation' ||
+    s === 'under_mediation' ||
+    s === 'unresolved' ||
+    s === 'escalated_to_cfa'
+  );
+};
+
+const formatBlotterStatusLabel = (status: string | null | undefined) => {
+  const s = normalizeBlotterStatus(status);
+  if (s === 'pending' || s === 'open' || s === 'unresolved') return 'Pending';
+  if (s === 'mediation' || s === 'under_mediation') return 'Mediation';
+  if (s === 'settled' || s === 'resolved') return 'Settled';
+  if (s === 'dismissed' || s === 'closed') return 'Dismissed';
+  if (s === 'escalated_to_cfa') return 'Escalated to CFA';
+  return status || 'Pending';
+};
+
 function capitalizeSegment(seg: string, isFirst: boolean, isSuffix: boolean): string {
   if (!seg) return '';
   const cleaned = seg.trim();
@@ -105,6 +130,7 @@ export default function SecretaryDashboard() {
   const [residents, setResidents] = useState<any[]>([]);
   const [certificates, setCertificates] = useState<any[]>([]);
   const [blotters, setBlotters] = useState<any[]>([]);
+  const [blotterErrorMsg, setBlotterErrorMsg] = useState<string | null>(null);
   const [printData, setPrintData] = useState<any | null>(null);
   const [originUrl, setOriginUrl] = useState('');
 
@@ -188,10 +214,17 @@ export default function SecretaryDashboard() {
       .select('*, residents(first_name, middle_name, last_name, suffix, photo_url, households(purok)), payments(or_number)')
       .order('created_at', { ascending: false });
 
-    const { data: blotterData } = await supabase
+    const { data: blotterData, error: blotterError } = await supabase
       .from('blotters')
-      .select('*, residents(first_name, last_name, households(purok))')
+      .select('*')
       .order('created_at', { ascending: false });
+
+    if (blotterError) {
+      console.error('Error fetching blotters:', blotterError);
+      setBlotterErrorMsg(blotterError.message);
+    } else {
+      setBlotterErrorMsg(null);
+    }
 
     if (resData) setResidents(resData);
     if (certData) setCertificates(certData);
@@ -202,7 +235,7 @@ export default function SecretaryDashboard() {
   const getActiveBlottersForResident = (resId: string) => {
     if (!resId) return [];
     return blotters.filter(
-      (b) => b.respondent_resident_id === resId && (b.status === 'Pending' || b.status === 'Mediation')
+      (b) => b.respondent_resident_id === resId && isActiveBlotterStatus(b.status)
     );
   };
 
@@ -297,7 +330,7 @@ export default function SecretaryDashboard() {
       incident_date: incidentDate,
       incident_location: incidentLocation,
       narrative,
-      status: 'Pending',
+      status: 'pending',
     });
 
     if (error) {
@@ -311,13 +344,17 @@ export default function SecretaryDashboard() {
     setIncidentDate('');
     setIncidentLocation('');
     setNarrative('');
-    fetchData();
+    await fetchData();
     alert('Blotter case recorded! Certificate clearances for the respondent are now automatically flagged.');
   };
 
   const handleUpdateBlotterStatus = async (id: string, newStatus: string) => {
-    await supabase.from('blotters').update({ status: newStatus }).eq('id', id);
-    fetchData();
+    const { error } = await supabase.from('blotters').update({ status: newStatus }).eq('id', id);
+    if (error) {
+      alert(`Error updating blotter status: ${error.message}`);
+      return;
+    }
+    await fetchData();
   };
 
   const handleAddResident = async (e: React.FormEvent) => {
@@ -646,7 +683,7 @@ export default function SecretaryDashboard() {
   });
 
   if (printData) {
-    const verifyUrl = `${originUrl}/verify/${printData.control_number}`;
+    const verifyUrl = `${originUrl}/verify`;
     return (
       <div className="min-h-screen bg-slate-100 p-8 print:bg-white print:p-0">
         <div className="max-w-3xl mx-auto mb-6 flex justify-between print:hidden">
@@ -701,7 +738,7 @@ export default function SecretaryDashboard() {
             <div className="flex items-center gap-3">
               <QRCodeSVG value={verifyUrl} size={76} />
               <div className="text-xs text-slate-600 space-y-1">
-                <p className="font-semibold text-slate-800">Scan to Verify Authenticity</p>
+                <p className="font-semibold text-slate-800">Verify via Control Number</p>
                 <p>
                   Control No: <strong>{printData.control_number}</strong>
                 </p>
@@ -770,7 +807,7 @@ export default function SecretaryDashboard() {
               }`}
             >
               <Scale className="w-4 h-4" /> Blotter &amp; Disputes (
-              {blotters.filter((b) => b.status === 'Pending' || b.status === 'Mediation').length} Active)
+              {blotters.filter((b) => isActiveBlotterStatus(b.status)).length} Active)
             </button>
             <button
               onClick={() => setActiveTab('directory')}
@@ -1040,8 +1077,8 @@ export default function SecretaryDashboard() {
                       </div>
                       <p>
                         This resident is listed as a respondent in {activeBlottersForSelected.length} unresolved blotter
-                        case(s) ({activeBlottersForSelected.map((b) => b.blotter_number).join(', ')}). Clear or settle the
-                        case in the Blotter tab before issuing clearances.
+                        case(s) ({activeBlottersForSelected.map((b) => b.blotter_number || b.id?.slice(0, 8)).join(', ')}
+                        ). Clear or settle the case in the Blotter tab before issuing clearances.
                       </p>
                     </div>
                   )}
@@ -1131,9 +1168,7 @@ export default function SecretaryDashboard() {
                       {certificates.map((cert) => (
                         <tr key={cert.id} className="hover:bg-slate-50">
                           <td className="p-3 font-mono font-semibold text-xs">{cert.control_number}</td>
-                          <td className="p-3">
-                            {formatDisplayName(cert.residents)}
-                          </td>
+                          <td className="p-3">{formatDisplayName(cert.residents)}</td>
                           <td className="p-3">{cert.certificate_type}</td>
                           <td className="p-3">₱{cert.fee}</td>
                           <td className="p-3">
@@ -1302,6 +1337,11 @@ export default function SecretaryDashboard() {
               {/* Blotter Cases Table */}
               <div className="lg:col-span-2 bg-white p-6 rounded-xl border shadow-sm overflow-x-auto">
                 <h2 className="font-bold text-base text-slate-900 mb-4">Barangay Blotter Logbook</h2>
+                {blotterErrorMsg && (
+                  <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                    Failed to load blotter records: {blotterErrorMsg}
+                  </div>
+                )}
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
                     <tr className="border-b bg-slate-50 text-xs uppercase text-slate-600">
@@ -1314,48 +1354,62 @@ export default function SecretaryDashboard() {
                     </tr>
                   </thead>
                   <tbody className="divide-y">
-                    {blotters.map((b) => (
-                      <tr key={b.id} className="hover:bg-slate-50">
-                        <td className="p-3 font-mono font-semibold text-xs">{b.blotter_number}</td>
-                        <td className="p-3">{b.complainant_name}</td>
-                        <td className="p-3">
-                          <div className="font-medium">{b.respondent_name}</div>
-                          {b.respondent_resident_id && (
-                            <span className="text-[11px] text-rose-600 font-medium">Registered Resident</span>
-                          )}
-                        </td>
-                        <td className="p-3">
-                          <div className="font-medium text-xs">{b.incident_type}</div>
-                          <div className="text-xs text-slate-500">
-                            {b.incident_date} • {b.incident_location}
-                          </div>
-                        </td>
-                        <td className="p-3">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                              b.status === 'Settled' || b.status === 'Dismissed'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
-                          >
-                            {b.status}
-                          </span>
-                        </td>
-                        <td className="p-3">
-                          <select
-                            value={b.status}
-                            onChange={(e) => handleUpdateBlotterStatus(b.id, e.target.value)}
-                            className="border rounded px-2 py-1 text-xs bg-white"
-                          >
-                            <option value="Pending">Pending</option>
-                            <option value="Mediation">Mediation</option>
-                            <option value="Settled">Settled</option>
-                            <option value="Dismissed">Dismissed</option>
-                            <option value="Escalated to CFA">Escalated to CFA</option>
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
+                    {blotters.map((b) => {
+                      const normalized = normalizeBlotterStatus(b.status);
+                      const isResolved =
+                        normalized === 'settled' || normalized === 'dismissed' || normalized === 'resolved';
+                      const selectValue =
+                        normalized === 'pending' || normalized === 'open' || normalized === 'unresolved'
+                          ? 'pending'
+                          : normalized === 'mediation' || normalized === 'under_mediation'
+                            ? 'mediation'
+                            : b.status;
+
+                      return (
+                        <tr key={b.id} className="hover:bg-slate-50">
+                          <td className="p-3 font-mono font-semibold text-xs">
+                            {b.blotter_number || b.id?.slice(0, 8)}
+                          </td>
+                          <td className="p-3">{b.complainant_name}</td>
+                          <td className="p-3">
+                            <div className="font-medium">{b.respondent_name}</div>
+                            {b.respondent_resident_id && (
+                              <span className="text-[11px] text-rose-600 font-medium">Registered Resident</span>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            <div className="font-medium text-xs">{b.incident_type}</div>
+                            <div className="text-xs text-slate-500">
+                              {b.incident_date} • {b.incident_location}
+                            </div>
+                          </td>
+                          <td className="p-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                                isResolved
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              {formatBlotterStatusLabel(b.status)}
+                            </span>
+                          </td>
+                          <td className="p-3">
+                            <select
+                              value={selectValue}
+                              onChange={(e) => handleUpdateBlotterStatus(b.id, e.target.value)}
+                              className="border rounded px-2 py-1 text-xs bg-white"
+                            >
+                              <option value="pending">Pending</option>
+                              <option value="mediation">Mediation</option>
+                              <option value="settled">Settled</option>
+                              <option value="dismissed">Dismissed</option>
+                              <option value="escalated_to_cfa">Escalated to CFA</option>
+                            </select>
+                          </td>
+                        </tr>
+                      );
+                    })}
                     {blotters.length === 0 && (
                       <tr>
                         <td colSpan={6} className="p-6 text-center text-slate-400">
@@ -1433,9 +1487,7 @@ export default function SecretaryDashboard() {
                             )}
                           </td>
                           <td className="p-3">
-                            <div className="font-semibold text-slate-900">
-                              {formatDirectoryName(res)}
-                            </div>
+                            <div className="font-semibold text-slate-900">{formatDirectoryName(res)}</div>
                             <div className="text-xs text-slate-500">{res.occupation || 'No occupation listed'}</div>
                           </td>
                           <td className="p-3">
