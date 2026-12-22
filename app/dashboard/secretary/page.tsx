@@ -73,6 +73,50 @@ const formatBlotterStatusLabel = (status: string | null | undefined) => {
   return status || 'Pending';
 };
 
+function fillBlotterNarrativeBrackets(
+  text: string,
+  meta: {
+    blotterNumber?: string;
+    complainantName?: string;
+    respondentName?: string;
+    incidentType?: string;
+    incidentDate?: string;
+    incidentLocation?: string;
+    status?: string;
+  }
+): string {
+  const blotterNo = meta.blotterNumber || 'N/A';
+  const complainant = meta.complainantName || 'the Complainant';
+  const respondent = meta.respondentName || 'the Respondent';
+  const incidentType = meta.incidentType || 'Barangay Dispute';
+  const incidentDate = meta.incidentDate || 'the reported date';
+  const incidentLocation = meta.incidentLocation || 'Barangay Enrique JC Montilla';
+  const statusLabel = formatBlotterStatusLabel(meta.status);
+
+  let filled = text
+    .replace(/\[(?:blotter[_\s-]*(?:no|number|id)|case[_\s-]*(?:no|number))\]/gi, blotterNo)
+    .replace(/\[(?:complainant(?:[_\s-]*name)?)\]/gi, complainant)
+    .replace(/\[(?:respondent(?:[_\s-]*name)?)\]/gi, respondent)
+    .replace(/\[(?:incident[_\s-]*type|nature[_\s-]*of[_\s-]*(?:case|complaint|incident))\]/gi, incidentType)
+    .replace(/\[(?:incident[_\s-]*date|date[_\s-]*of[_\s-]*incident|date)\]/gi, incidentDate)
+    .replace(/\[(?:incident[_\s-]*location|location|place|venue)\]/gi, incidentLocation)
+    .replace(/\[(?:status|case[_\s-]*status)\]/gi, statusLabel)
+    .replace(/\[(?:barangay|office)\]/gi, 'Barangay Enrique JC Montilla, City of Tacurong')
+    .replace(/\[(?:date[_\s-]*recorded|date[_\s-]*filed|today)\]/gi, new Date().toLocaleDateString());
+
+  // Clean up any remaining empty/generic bracket placeholders if AI emitted them
+  filled = filled.replace(/\[[^\]]+\]/g, (match) => {
+    const inner = match.slice(1, -1).toLowerCase();
+    if (inner.includes('name') && inner.includes('complainant')) return complainant;
+    if (inner.includes('name') && inner.includes('respondent')) return respondent;
+    if (inner.includes('time')) return 'unspecified time';
+    if (inner.includes('witness')) return 'none recorded';
+    return 'as recorded in the logbook';
+  });
+
+  return filled;
+}
+
 function capitalizeSegment(seg: string, isFirst: boolean, isSuffix: boolean): string {
   if (!seg) return '';
   const cleaned = seg.trim();
@@ -296,12 +340,17 @@ export default function SecretaryDashboard() {
       return;
     }
     setDraftingBlotter(true);
+    const respondentObj = residents.find((r) => r.id === respondentId);
+    const resolvedRespondentName = respondentObj
+      ? `${respondentObj.first_name} ${respondentObj.last_name}`
+      : respondentExternal.trim() || 'Unknown Respondent';
+
     try {
       const res = await fetch('/api/ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: `Rewrite the following rough incident notes into a formal, objective Philippine Katarungang Pambarangay blotter log entry in third-person legal tone:\n\n${narrative}`,
+          prompt: `Rewrite the following rough incident notes into a formal, objective Philippine Katarungang Pambarangay blotter log entry in third-person legal tone. Do NOT leave any bracketed placeholders like [Name] or [Date]; fill them directly using the provided details.\n\nComplainant: ${complainantName || 'Unspecified'}\nRespondent: ${resolvedRespondentName}\nIncident Type: ${incidentType}\nDate: ${incidentDate || 'Unspecified'}\nLocation: ${incidentLocation || 'Barangay Enrique JC Montilla, City of Tacurong'}\n\nNotes:\n${narrative}`,
         }),
       });
       const data = await res.json();
@@ -310,7 +359,15 @@ export default function SecretaryDashboard() {
         return;
       }
       if (data.reply) {
-        setNarrative(data.reply);
+        const cleaned = fillBlotterNarrativeBrackets(data.reply, {
+          complainantName,
+          respondentName: resolvedRespondentName,
+          incidentType,
+          incidentDate,
+          incidentLocation,
+          status: 'Pending',
+        });
+        setNarrative(cleaned);
       } else {
         alert('AI returned an empty response. Please try again.');
       }
@@ -327,16 +384,26 @@ export default function SecretaryDashboard() {
     const resolvedRespondentName = respondentObj
       ? `${respondentObj.first_name} ${respondentObj.last_name}`
       : respondentExternal.trim() || 'Unknown Respondent';
+    const blotterNumber = `BLT-${Date.now().toString().slice(-6)}`;
+    const formalNarrative = fillBlotterNarrativeBrackets(narrative, {
+      blotterNumber,
+      complainantName,
+      respondentName: resolvedRespondentName,
+      incidentType,
+      incidentDate,
+      incidentLocation,
+      status: 'Pending',
+    });
 
     const { error } = await supabase.from('blotters').insert({
-      blotter_number: `BLT-${Date.now().toString().slice(-6)}`,
+      blotter_number: blotterNumber,
       complainant_name: complainantName,
       respondent_resident_id: respondentId || null,
       respondent_name: resolvedRespondentName,
       incident_type: incidentType,
       incident_date: incidentDate,
       incident_location: incidentLocation,
-      narrative,
+      narrative: formalNarrative,
       status: 'Pending',
     });
 
@@ -691,6 +758,16 @@ export default function SecretaryDashboard() {
   });
 
   if (printBlotter) {
+    const formattedNarrative = fillBlotterNarrativeBrackets(printBlotter.narrative || '', {
+      blotterNumber: printBlotter.blotter_number || printBlotter.id?.slice(0, 8),
+      complainantName: printBlotter.complainant_name,
+      respondentName: printBlotter.respondent_name,
+      incidentType: printBlotter.incident_type,
+      incidentDate: printBlotter.incident_date,
+      incidentLocation: printBlotter.incident_location,
+      status: printBlotter.status,
+    });
+
     return (
       <div className="min-h-screen bg-slate-100 p-8 print:bg-white print:p-0">
         <div className="max-w-3xl mx-auto mb-6 flex justify-between print:hidden">
@@ -754,18 +831,7 @@ export default function SecretaryDashboard() {
               Recorded Incident Narrative
             </h3>
             <div className="border p-5 rounded text-sm leading-relaxed whitespace-pre-wrap text-slate-800">
-              {printBlotter.narrative || 'No narrative recorded.'}
-            </div>
-          </div>
-
-          <div className="pt-12 flex justify-between text-sm text-center">
-            <div className="w-56">
-              <div className="border-t border-slate-700 pt-1 font-semibold">Barangay Secretary</div>
-              <p className="text-xs text-slate-500">Recorded By</p>
-            </div>
-            <div className="w-56">
-              <div className="border-t border-slate-700 pt-1 font-semibold">Punong Barangay</div>
-              <p className="text-xs text-slate-500">Noted / Approved By</p>
+              {formattedNarrative || 'No narrative recorded.'}
             </div>
           </div>
         </div>
