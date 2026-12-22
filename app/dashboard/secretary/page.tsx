@@ -1791,4 +1791,4 @@ export default function SecretaryDashboard() {
       </div>
     </RoleGuard>
   );
-}s
+}
