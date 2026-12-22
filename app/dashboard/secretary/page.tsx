@@ -138,6 +138,7 @@ export default function SecretaryDashboard() {
   const [blotters, setBlotters] = useState<any[]>([]);
   const [blotterErrorMsg, setBlotterErrorMsg] = useState<string | null>(null);
   const [printData, setPrintData] = useState<any | null>(null);
+  const [printBlotter, setPrintBlotter] = useState<any | null>(null);
   const [originUrl, setOriginUrl] = useState('');
 
   // Directory Search & Filter
@@ -688,6 +689,89 @@ export default function SecretaryDashboard() {
     const matchesPurok = purokFilter === 'All' || r.households?.purok === purokFilter;
     return matchesSearch && matchesPurok;
   });
+
+  if (printBlotter) {
+    return (
+      <div className="min-h-screen bg-slate-100 p-8 print:bg-white print:p-0">
+        <div className="max-w-3xl mx-auto mb-6 flex justify-between print:hidden">
+          <button
+            onClick={() => window.print()}
+            className="bg-rose-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 font-medium hover:bg-rose-700"
+          >
+            <Printer className="w-4 h-4" /> Print Incident Report
+          </button>
+          <button
+            onClick={() => setPrintBlotter(null)}
+            className="bg-slate-200 px-4 py-2 rounded-lg font-medium hover:bg-slate-300"
+          >
+            Back to Dashboard
+          </button>
+        </div>
+
+        <div className="max-w-3xl mx-auto bg-white p-12 border border-slate-300 shadow-lg print:shadow-none print:border-none space-y-6">
+          <div className="text-center border-b-2 border-slate-800 pb-4">
+            <p className="text-sm uppercase tracking-widest">Republic of the Philippines</p>
+            <p className="text-sm">Province of Sultan Kudarat • City of Tacurong</p>
+            <p className="text-sm font-semibold">Katarungang Pambarangay • Office of the Punong Barangay</p>
+            <h1 className="text-2xl font-bold uppercase mt-1">Barangay Enrique JC Montilla</h1>
+          </div>
+
+          <h2 className="text-xl font-bold text-center uppercase tracking-wider underline">
+            Blotter Incident Narrative Report
+          </h2>
+
+          <div className="grid grid-cols-2 gap-4 text-sm border p-4 rounded bg-slate-50 print:bg-white">
+            <div>
+              <span className="text-slate-500">Blotter No:</span>{' '}
+              <strong className="font-mono">{printBlotter.blotter_number || printBlotter.id?.slice(0, 8)}</strong>
+            </div>
+            <div>
+              <span className="text-slate-500">Status:</span>{' '}
+              <strong>{formatBlotterStatusLabel(printBlotter.status)}</strong>
+            </div>
+            <div>
+              <span className="text-slate-500">Complainant:</span>{' '}
+              <strong>{printBlotter.complainant_name}</strong>
+            </div>
+            <div>
+              <span className="text-slate-500">Respondent:</span>{' '}
+              <strong>{printBlotter.respondent_name}</strong>
+            </div>
+            <div>
+              <span className="text-slate-500">Incident Type:</span>{' '}
+              <strong>{printBlotter.incident_type}</strong>
+            </div>
+            <div>
+              <span className="text-slate-500">Date &amp; Location:</span>{' '}
+              <strong>
+                {printBlotter.incident_date} • {printBlotter.incident_location}
+              </strong>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800">
+              Recorded Incident Narrative
+            </h3>
+            <div className="border p-5 rounded text-sm leading-relaxed whitespace-pre-wrap text-slate-800">
+              {printBlotter.narrative || 'No narrative recorded.'}
+            </div>
+          </div>
+
+          <div className="pt-12 flex justify-between text-sm text-center">
+            <div className="w-56">
+              <div className="border-t border-slate-700 pt-1 font-semibold">Barangay Secretary</div>
+              <p className="text-xs text-slate-500">Recorded By</p>
+            </div>
+            <div className="w-56">
+              <div className="border-t border-slate-700 pt-1 font-semibold">Punong Barangay</div>
+              <p className="text-xs text-slate-500">Noted / Approved By</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (printData) {
     const verifyUrl = `${originUrl}/verify`;
@@ -1357,7 +1441,7 @@ export default function SecretaryDashboard() {
                       <th className="p-3">Respondent</th>
                       <th className="p-3">Incident</th>
                       <th className="p-3">Status</th>
-                      <th className="p-3">Update Status</th>
+                      <th className="p-3">Update Status &amp; Print</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y">
@@ -1397,20 +1481,29 @@ export default function SecretaryDashboard() {
                             </span>
                           </td>
                           <td className="p-3">
-                            <select
-                              value={matchedOption || b.status || 'Pending'}
-                              onChange={(e) => handleUpdateBlotterStatus(b.id, e.target.value)}
-                              className="border rounded px-2 py-1 text-xs bg-white"
-                            >
-                              {!matchedOption && b.status && (
-                                <option value={b.status}>{formatBlotterStatusLabel(b.status)}</option>
-                              )}
-                              {BLOTTER_STATUS_OPTIONS.map((statusVal) => (
-                                <option key={statusVal} value={statusVal}>
-                                  {statusVal}
-                                </option>
-                              ))}
-                            </select>
+                            <div className="flex items-center gap-2">
+                              <select
+                                value={matchedOption || b.status || 'Pending'}
+                                onChange={(e) => handleUpdateBlotterStatus(b.id, e.target.value)}
+                                className="border rounded px-2 py-1 text-xs bg-white"
+                              >
+                                {!matchedOption && b.status && (
+                                  <option value={b.status}>{formatBlotterStatusLabel(b.status)}</option>
+                                )}
+                                {BLOTTER_STATUS_OPTIONS.map((statusVal) => (
+                                  <option key={statusVal} value={statusVal}>
+                                    {statusVal}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => setPrintBlotter(b)}
+                                className="bg-slate-800 text-white px-2.5 py-1 rounded text-xs font-medium inline-flex items-center gap-1 hover:bg-slate-900 shrink-0"
+                              >
+                                <Printer className="w-3 h-3" /> Print
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
