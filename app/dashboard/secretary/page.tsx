@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import RoleGuard from '@/app/RoleGuard';
 import { createClient } from '@/lib/supabase';
 import {
@@ -45,16 +45,14 @@ const DOTTED_SUFFIXES = new Map<string, string>([
 const normalizeBlotterStatus = (status: string | null | undefined) =>
   (status ?? '').trim().toLowerCase().replace(/\s+/g, '_');
 
-const isActiveBlotterStatus = (status: string | null | undefined) => {
+const isResolvedBlotterStatus = (status: string | null | undefined) => {
   const s = normalizeBlotterStatus(status);
-  return (
-    s === 'pending' ||
-    s === 'open' ||
-    s === 'mediation' ||
-    s === 'under_mediation' ||
-    s === 'unresolved' ||
-    s === 'escalated_to_cfa'
-  );
+  return s === 'settled' || s === 'dismissed' || s === 'resolved' || s === 'closed';
+};
+
+const isActiveBlotterStatus = (status: string | null | undefined) => {
+  if (!status) return true;
+  return !isResolvedBlotterStatus(status);
 };
 
 const formatBlotterStatusLabel = (status: string | null | undefined) => {
@@ -231,6 +229,23 @@ export default function SecretaryDashboard() {
     if (blotterData) setBlotters(blotterData);
   };
 
+  // Dynamic blotter_status enum options derived from actual DB rows
+  const blotterStatusOptions = useMemo(() => {
+    const values = blotters
+      .map((item) => item.status)
+      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+    return Array.from(new Set(values));
+  }, [blotters]);
+
+  // Best-matching initial status for new blotter inserts based on DB enum values
+  const defaultNewBlotterStatus = useMemo(() => {
+    const pendingCandidate = blotterStatusOptions.find((val) => {
+      const s = normalizeBlotterStatus(val);
+      return s === 'pending' || s === 'open' || s === 'unresolved';
+    });
+    return pendingCandidate || blotterStatusOptions[0] || null;
+  }, [blotterStatusOptions]);
+
   // Helper: Check if a resident has an active/pending blotter case
   const getActiveBlottersForResident = (resId: string) => {
     if (!resId) return [];
@@ -321,7 +336,7 @@ export default function SecretaryDashboard() {
       ? `${respondentObj.first_name} ${respondentObj.last_name}`
       : respondentExternal.trim() || 'Unknown Respondent';
 
-    const { error } = await supabase.from('blotters').insert({
+    const insertPayload: Record<string, any> = {
       blotter_number: `BLT-${Date.now().toString().slice(-6)}`,
       complainant_name: complainantName,
       respondent_resident_id: respondentId || null,
@@ -330,8 +345,13 @@ export default function SecretaryDashboard() {
       incident_date: incidentDate,
       incident_location: incidentLocation,
       narrative,
-      status: 'pending',
-    });
+    };
+
+    if (defaultNewBlotterStatus) {
+      insertPayload.status = defaultNewBlotterStatus;
+    }
+
+    const { error } = await supabase.from('blotters').insert(insertPayload);
 
     if (error) {
       alert(`Error saving blotter: ${error.message}`);
@@ -349,6 +369,7 @@ export default function SecretaryDashboard() {
   };
 
   const handleUpdateBlotterStatus = async (id: string, newStatus: string) => {
+    if (!newStatus) return;
     const { error } = await supabase.from('blotters').update({ status: newStatus }).eq('id', id);
     if (error) {
       alert(`Error updating blotter status: ${error.message}`);
@@ -1355,15 +1376,8 @@ export default function SecretaryDashboard() {
                   </thead>
                   <tbody className="divide-y">
                     {blotters.map((b) => {
-                      const normalized = normalizeBlotterStatus(b.status);
-                      const isResolved =
-                        normalized === 'settled' || normalized === 'dismissed' || normalized === 'resolved';
-                      const selectValue =
-                        normalized === 'pending' || normalized === 'open' || normalized === 'unresolved'
-                          ? 'pending'
-                          : normalized === 'mediation' || normalized === 'under_mediation'
-                            ? 'mediation'
-                            : b.status;
+                      const isResolved = isResolvedBlotterStatus(b.status);
+                      const hasCurrentInOptions = blotterStatusOptions.includes(b.status);
 
                       return (
                         <tr key={b.id} className="hover:bg-slate-50">
@@ -1396,15 +1410,18 @@ export default function SecretaryDashboard() {
                           </td>
                           <td className="p-3">
                             <select
-                              value={selectValue}
+                              value={b.status || ''}
                               onChange={(e) => handleUpdateBlotterStatus(b.id, e.target.value)}
                               className="border rounded px-2 py-1 text-xs bg-white"
                             >
-                              <option value="pending">Pending</option>
-                              <option value="mediation">Mediation</option>
-                              <option value="settled">Settled</option>
-                              <option value="dismissed">Dismissed</option>
-                              <option value="escalated_to_cfa">Escalated to CFA</option>
+                              {!hasCurrentInOptions && b.status && (
+                                <option value={b.status}>{formatBlotterStatusLabel(b.status)}</option>
+                              )}
+                              {blotterStatusOptions.map((statusVal) => (
+                                <option key={statusVal} value={statusVal}>
+                                  {formatBlotterStatusLabel(statusVal)}
+                                </option>
+                              ))}
                             </select>
                           </td>
                         </tr>
@@ -1774,4 +1791,4 @@ export default function SecretaryDashboard() {
       </div>
     </RoleGuard>
   );
-}
+}s
