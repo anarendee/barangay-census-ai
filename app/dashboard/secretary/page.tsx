@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import RoleGuard from '@/app/RoleGuard';
 import { createClient } from '@/lib/supabase';
 import {
@@ -21,6 +21,14 @@ const CERTIFICATE_OPTIONS = [
   { label: 'Certificate of File Action (CFA)', defaultFee: '100', requiresClearBlotter: false },
   { label: 'Certificate of No Blotter / No Derogatory Record', defaultFee: '50', requiresClearBlotter: true },
 ];
+
+const BLOTTER_STATUS_OPTIONS = [
+  'Pending',
+  'Mediation',
+  'Settled',
+  'Dismissed',
+  'Escalated to CFA',
+] as const;
 
 const LOWERCASE_PARTICLES = new Set(['de', 'del', 'dela', 'de la', 'los', 'las', 'san', 'sto', 'sta', 'ng', 'at', 'y']);
 const ROMAN_SUFFIXES = new Map<string, string>([
@@ -229,23 +237,6 @@ export default function SecretaryDashboard() {
     if (blotterData) setBlotters(blotterData);
   };
 
-  // Dynamic blotter_status enum options derived from actual DB rows
-  const blotterStatusOptions = useMemo(() => {
-    const values = blotters
-      .map((item) => item.status)
-      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
-    return Array.from(new Set(values));
-  }, [blotters]);
-
-  // Best-matching initial status for new blotter inserts based on DB enum values
-  const defaultNewBlotterStatus = useMemo(() => {
-    const pendingCandidate = blotterStatusOptions.find((val) => {
-      const s = normalizeBlotterStatus(val);
-      return s === 'pending' || s === 'open' || s === 'unresolved';
-    });
-    return pendingCandidate || blotterStatusOptions[0] || null;
-  }, [blotterStatusOptions]);
-
   // Helper: Check if a resident has an active/pending blotter case
   const getActiveBlottersForResident = (resId: string) => {
     if (!resId) return [];
@@ -336,7 +327,7 @@ export default function SecretaryDashboard() {
       ? `${respondentObj.first_name} ${respondentObj.last_name}`
       : respondentExternal.trim() || 'Unknown Respondent';
 
-    const insertPayload: Record<string, any> = {
+    const { error } = await supabase.from('blotters').insert({
       blotter_number: `BLT-${Date.now().toString().slice(-6)}`,
       complainant_name: complainantName,
       respondent_resident_id: respondentId || null,
@@ -345,13 +336,8 @@ export default function SecretaryDashboard() {
       incident_date: incidentDate,
       incident_location: incidentLocation,
       narrative,
-    };
-
-    if (defaultNewBlotterStatus) {
-      insertPayload.status = defaultNewBlotterStatus;
-    }
-
-    const { error } = await supabase.from('blotters').insert(insertPayload);
+      status: 'Pending',
+    });
 
     if (error) {
       alert(`Error saving blotter: ${error.message}`);
@@ -1377,7 +1363,9 @@ export default function SecretaryDashboard() {
                   <tbody className="divide-y">
                     {blotters.map((b) => {
                       const isResolved = isResolvedBlotterStatus(b.status);
-                      const hasCurrentInOptions = blotterStatusOptions.includes(b.status);
+                      const matchedOption = BLOTTER_STATUS_OPTIONS.find(
+                        (opt) => normalizeBlotterStatus(opt) === normalizeBlotterStatus(b.status)
+                      );
 
                       return (
                         <tr key={b.id} className="hover:bg-slate-50">
@@ -1410,16 +1398,16 @@ export default function SecretaryDashboard() {
                           </td>
                           <td className="p-3">
                             <select
-                              value={b.status || ''}
+                              value={matchedOption || b.status || 'Pending'}
                               onChange={(e) => handleUpdateBlotterStatus(b.id, e.target.value)}
                               className="border rounded px-2 py-1 text-xs bg-white"
                             >
-                              {!hasCurrentInOptions && b.status && (
+                              {!matchedOption && b.status && (
                                 <option value={b.status}>{formatBlotterStatusLabel(b.status)}</option>
                               )}
-                              {blotterStatusOptions.map((statusVal) => (
+                              {BLOTTER_STATUS_OPTIONS.map((statusVal) => (
                                 <option key={statusVal} value={statusVal}>
-                                  {formatBlotterStatusLabel(statusVal)}
+                                  {statusVal}
                                 </option>
                               ))}
                             </select>
